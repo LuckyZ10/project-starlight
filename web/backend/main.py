@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from database import init_db
-from routers import auth, cartridges, learning
+from routers import auth, cartridges, learning, pilot
 
 logger = logging.getLogger("starlight")
 
@@ -76,6 +76,8 @@ async def log_requests(request: Request, call_next):
     except Exception:
         logger.exception("Request failed: %s %s", request.method, request.url.path)
         raise
+    if request.url.path.startswith("/api/pilot/"):
+        response.headers["Cache-Control"] = "no-store"
     elapsed = (time.time() - start) * 1000
     if response.status_code >= 400:
         logger.warning(
@@ -93,6 +95,7 @@ async def log_requests(request: Request, call_next):
 app.include_router(auth.router)
 app.include_router(cartridges.router)
 app.include_router(learning.router)
+app.include_router(pilot.router)
 
 
 @app.get("/api/health")

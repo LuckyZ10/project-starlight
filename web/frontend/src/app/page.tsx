@@ -127,6 +127,11 @@ export default function LandingPage() {
           </div>
         </div>
       </header>
+      {process.env.NEXT_PUBLIC_STARLIGHT_PILOT === "1" && (
+        <div className="max-w-5xl mx-auto px-4 md:px-6 pt-5">
+          <Link href="/pilot" className="btn btn-primary">✦ 打开今日学习试点</Link>
+        </div>
+      )}
 
       {/* Hero */}
       <section className="relative overflow-hidden">

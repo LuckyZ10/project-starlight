@@ -4,10 +4,7 @@ from __future__ import annotations
 import os
 from anthropic import AsyncAnthropic
 
-API_KEY = os.environ.get(
-    "STARLIGHT_LLM_API_KEY",
-    "303aa793ae3f48ac84d49d1270c04868.svybnJieCdyx23ZU",
-)
+API_KEY = os.environ.get("STARLIGHT_LLM_API_KEY")
 BASE_URL = os.environ.get("STARLIGHT_LLM_BASE_URL", "https://open.bigmodel.cn/api/anthropic")
 MODEL = os.environ.get("STARLIGHT_LLM_MODEL", "glm-5.1")
 
@@ -18,6 +15,8 @@ _client: AsyncAnthropic | None = None
 def _get_client() -> AsyncAnthropic:
     global _client
     if _client is None:
+        if not API_KEY:
+            raise RuntimeError("STARLIGHT_LLM_API_KEY is not configured")
         _client = AsyncAnthropic(api_key=API_KEY, base_url=BASE_URL)
     return _client
 

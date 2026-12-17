@@ -8,3 +8,7 @@ bot.log
 # Android build
 android/.gradle/
 android/app/build/
+
+# Local state for the opt-in Web pilot.
+*.db.pilot
+*.db.pilot-*
