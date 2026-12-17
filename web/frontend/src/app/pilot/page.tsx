@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import styles from "./pilot.module.css";
 
 type Question = {id: string; prompt: string; code: string; options: string[]};
-type Node = {id: string; title: string; objective: string; body?: string; hint?: string; phase: "practice" | "transfer"; question: Question};
+type Phase = "practice" | "transfer" | "diagnose" | "bridge" | "retry";
+const phaseLabels: Record<Phase,string> = {practice:"引导练习",transfer:"独立作答",diagnose:"拆开看看",bridge:"补桥小课",retry:"回到原目标 · 独立新题"};
+type Node = {id: string; title: string; objective: string; body?: string; hint?: string; phase: Phase; question: Question};
 type State = {version: number; latest: number; completed: number; total: number; active: Node | null; can_review: boolean; nodes: {id: string; title: string}[]};
 type Review = {id: number; version: number; node_id: string; kind: keyof typeof kinds; note: string; status: string; released_version?: number; baseline_body: string};
 const kinds = {fact:"内容可能有误",explanation:"讲解不够清楚",example:"分享一个例子"};
@@ -87,18 +89,24 @@ export default function PilotPage() {
       </>}
       {state && view==="lesson" && (!node ? <div className={styles.card}><h1>本课已完成</h1><p>你已独立答对两节的迁移题。</p></div> :
         <section className={styles.card}>
-          <p className={styles.eyebrow}>V{state.version} / 第 {state.completed+1} 节 / {node.phase==="practice"?"引导练习":"独立作答"}</p>
+          <p className={styles.eyebrow}>V{state.version} / 第 {state.completed+1} 节 / {phaseLabels[node.phase]}</p>
           <h1>{node.title}</h1><p className={styles.muted}>{node.objective}</p>
           {node.body && <p>{node.body}</p>}
           <h2>{node.question.prompt}</h2><pre className={styles.code}><code>{node.question.code}</code></pre>
           <div className={styles.options}>{node.question.options.map((opt,i)=>
             <button key={opt} disabled={busy} onClick={()=>action(async()=>{
               const a=payload({version:state.version,node_id:node.id,question_id:node.question.id,choice:i});
-              const result=await get<{correct:boolean;node_completed:boolean}>("/answer",a.data);
-              if(result.correct) {setState(await get<State>("/state"));setShowHint(false);}
+              const result=await get<{correct:boolean;node_completed:boolean;next_phase:Phase}>("/answer",a.data);
+              if(result.correct || result.next_phase !== node.phase) {
+                setState(await get<State>("/state"));setShowHint(false);
+              }
               pending.current.delete(a.key);
-              setNotice(result.node_completed ? "独立作答通过。下一节已解锁（若有）。" :
-                result.correct ? "练习正确。现在试试没有提示的新题。" : "还不对。逐行想一下，再试一次。");
+              if(result.node_completed) setNotice("独立作答通过。下一节已解锁（若有）。");
+              else if(result.next_phase === "diagnose") setNotice("先只看循环中的一步。");
+              else if(result.next_phase === "bridge" && node.phase === "diagnose") setNotice("用一个小例子看变量是怎么接着上一轮的。");
+              else if(result.next_phase === "retry" && node.phase !== "retry") setNotice("现在回到同一个目标，换道题独立试试。");
+              else if(result.correct) setNotice("练习正确。现在试试没有提示的新题。");
+              else setNotice("还不对。逐行想一下，再试一次。");
             })}>{opt}</button>)}</div>
           {node.hint && <div><button className={styles.subtle} onClick={()=>setShowHint(!showHint)} aria-expanded={showHint}>导师提示</button>{showHint && <p>{node.hint}</p>}</div>}
           <details className={styles.details} key={node.id}>

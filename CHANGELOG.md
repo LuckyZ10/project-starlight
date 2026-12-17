@@ -2,6 +2,13 @@
 
 App versioning follows SemVer. Course and Skill versions have their own histories.
 
+## 0.2.0-alpha.2 — adaptive bridge pilot
+
+- A wrong first independent loop question triggers a small diagnostic, not a mastery judgement.
+- A diagnostic miss inserts a versioned bridge card into that learner's path. Correct diagnosis skips it. Neither the diagnostic nor bridge unlocks the next lesson; both routes return to a fresh independent question.
+- Resuming keeps the learner's original course version and current personal step. The bridge is deterministic and does not call a model or publish course content.
+- Removed the unused empty Next.js config; retained the active PWA configuration. Updated current milestones and kept the former roadmap as history.
+
 ## 0.2.0-alpha.1 — mobile learning pilot
 
 This is an opt-in prerelease, not a production rollout.

@@ -19,6 +19,21 @@ V1 = {
     ]
 }
 
+# Versioned personal support: never copied into a course snapshot.
+LOOP_SUPPORT = {
+    "id": "loop-state@1",
+    "diagnose": ["loop-d1", "第 2 次执行加法前，total 是多少？",
+                 "total = 0\nfor price in [4, 7]:\n    total = total + price",
+                 ["0","4","7"], 1],
+    "bridge": ["loop-b1", "第 2 轮开始前，count 是多少？",
+               "count = 0\nfor x in [6, 2]:\n    count = count + x",
+               ["0","6","2"], 1],
+    "retry": ["loop-t2", "换个例子：items 最后是多少？",
+              "items = 1\nfor shipment in [2, 4]:\n    items = items + shipment",
+              ["6","7","4"], 1],
+    "body": "循环体更新的是同一个变量。用 total = 0、价格 [4, 7] 来看：第 1 轮从 0 加到 4；第 2 轮不是从 0 开始，而是从 4 加到 11。现在换一个列表，试着找出进入第二轮时的值。",
+}
+
 class Conflict(ValueError):
     pass
 
@@ -49,6 +64,7 @@ class Pilot:
             for sql in (
                 "CREATE TABLE IF NOT EXISTS releases (version INTEGER PRIMARY KEY, parent INTEGER REFERENCES releases(version), content TEXT NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS enrollments (learner INTEGER PRIMARY KEY, version INTEGER NOT NULL REFERENCES releases(version), node_index INTEGER NOT NULL DEFAULT 0, stage INTEGER NOT NULL DEFAULT 0)",
+                "CREATE TABLE IF NOT EXISTS support (learner INTEGER NOT NULL, version INTEGER NOT NULL REFERENCES releases(version), node_id TEXT NOT NULL, card TEXT NOT NULL, phase TEXT NOT NULL, PRIMARY KEY (learner, version, node_id))",
                 "CREATE TABLE IF NOT EXISTS attempts (learner INTEGER, request_id TEXT, fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY (learner, request_id))",
                 "CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY, learner INTEGER NOT NULL, request_id TEXT NOT NULL, version INTEGER NOT NULL REFERENCES releases(version), node_id TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', evidence TEXT, reason TEXT, reviewer INTEGER, released_version INTEGER REFERENCES releases(version), UNIQUE(learner, request_id))",
             ):
@@ -66,19 +82,44 @@ class Pilot:
         index = row["node_index"]
         return nodes[index] if index < len(nodes) else None
 
+    @staticmethod
+    def _support_phase(db, row, node):
+        if node["id"] != "loops" or row["stage"] != 1:
+            return None
+        support = db.execute(
+            "SELECT phase FROM support WHERE learner=? AND version=? AND node_id=?",
+            (row["learner"], row["version"], node["id"]),
+        ).fetchone()
+        return support["phase"] if support else None
+
+    @staticmethod
+    def _save_support(db, row, node, phase):
+        db.execute(
+            "INSERT INTO support VALUES(?,?,?,?,?) ON CONFLICT(learner,version,node_id) DO UPDATE SET phase=excluded.phase",
+            (row["learner"], row["version"], node["id"], LOOP_SUPPORT["id"], phase),
+        )
+
+    @classmethod
+    def _question(cls, db, row, node):
+        phase = cls._support_phase(db, row, node)
+        if phase in ("diagnose", "bridge", "retry"):
+            return phase, LOOP_SUPPORT[phase]
+        phase = "practice" if row["stage"] == 0 else "transfer"
+        return phase, node[phase]
+
     def view(self, learner):
         with self.tx() as db:
             row, nodes = self._state(db, learner)
             node = self._current(row,nodes)
             active = None
             if node:
-                q = node["practice" if row["stage"] == 0 else "transfer"]
-                active = {k:node[k] for k in ("id","title","objective","body","hint")}
-                active.update(question=dict(zip(("id","prompt","code","options"),q[:4])),
-                              phase="practice" if row["stage"] == 0 else "transfer")
-                if row["stage"] == 1:
-                    active.pop("hint")
-                    active.pop("body")
+                phase,q = self._question(db,row,node)
+                active = {k:node[k] for k in ("id","title","objective")}
+                active.update(question=dict(zip(("id","prompt","code","options"),q[:4])), phase=phase)
+                if phase == "practice":
+                    active.update(body=node["body"], hint=node["hint"])
+                elif phase == "bridge":
+                    active.update(body=LOOP_SUPPORT["body"], support_card=LOOP_SUPPORT["id"])
             return {"version":row["version"],"latest":db.execute("SELECT MAX(version) FROM releases").fetchone()[0],
                     "completed":row["node_index"],"total":len(nodes),"active":active,
                     "nodes":[{"id":n["id"],"title":n["title"]} for n in nodes]}
@@ -95,16 +136,33 @@ class Pilot:
             node = self._current(row,nodes)
             if not node or row["version"] != version or node["id"] != node_id:
                 raise Conflict("课程位置已更新，请刷新。")
-            practice = row["stage"] == 0
-            q = node["practice" if practice else "transfer"]
+            phase,q = self._question(db,row,node)
             if q[0] != question_id:
                 raise Conflict("题目已更新，请刷新。")
             correct = q[4] == choice
-            if correct and practice:
+            next_phase = phase
+            completed = False
+            if correct and phase == "practice":
                 db.execute("UPDATE enrollments SET stage=1 WHERE learner=?",(learner,))
-            elif correct:
+                next_phase = "transfer"
+            elif phase == "diagnose":
+                # A wrong answer to the original question only triggers a brief check.
+                # The check, not the first failure, selects the support card.
+                next_phase = "retry" if correct else "bridge"
+                self._save_support(db,row,node,next_phase)
+            elif phase == "bridge" and correct:
+                next_phase = "retry"
+                self._save_support(db,row,node,next_phase)
+            elif phase in ("transfer","retry") and correct:
+                if phase == "retry":
+                    self._save_support(db,row,node,"done")
                 db.execute("UPDATE enrollments SET stage=0,node_index=node_index+1 WHERE learner=?",(learner,))
-            result = {"correct":correct,"node_completed":correct and not practice}
+                completed = True
+                next_phase = "practice"
+            elif phase == "transfer" and node_id == "loops":
+                next_phase = "diagnose"
+                self._save_support(db,row,node,next_phase)
+            result = {"correct":correct,"node_completed":completed,"next_phase":next_phase}
             db.execute("INSERT INTO attempts VALUES(?,?,?,?)",(learner,req,key,json.dumps(result)))
             return result
 
