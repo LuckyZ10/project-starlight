@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { version as appVersion } from "../../../package.json";
 import { useEffect, useRef, useState } from "react";
 import styles from "./pilot.module.css";
 
@@ -142,6 +143,7 @@ export default function PilotPage() {
           </form>}
         </div>}
       </section>}
+      <footer className={styles.muted}><small>星光 App {appVersion}</small></footer>
     </main>
   </div>;
 }
